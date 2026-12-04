@@ -1,19 +1,321 @@
-import {WS} from "./config.js";
-import {health,ready,latest,dashboard} from "./api.js";
-const $=id=>document.getElementById(id);
-let rows=[],selected=null,socket=null,delay=1000,retry=null;
-const date=v=>v?new Date(v).toLocaleString("es-MX"):"—";
-const duration=v=>{if(v==null)return"Pendiente";let s=Math.floor(v/1000),h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;return h?`${h} h ${m} min ${r} s`:m?`${m} min ${r} s`:`${r} s`};
-function notice(t){$("notice").textContent=t;$("notice").hidden=false;setTimeout(()=>$("notice").hidden=true,4500)}
-async function services(){try{await health();$("api").textContent="Disponible"}catch{$("api").textContent="Sin conexión"}try{let x=await ready();$("db").textContent=x.database?.connected?`Conectada · MySQL ${x.database.mysql_version||""}`:"No disponible"}catch{$("db").textContent="Sin conexión"}}
-function renderDashboard(d){let s=d?.resumen,c=d?.contenedores||[];if(!s)return;$("attempt").textContent=`Intento #${s.id_intento}${selected?" · Histórico":""}`;$("progress").textContent=`${Number(s.progreso||0).toFixed(1)}%`;$("progressbar").style.width=`${Math.min(100,Number(s.progreso||0))}%`;$("progressfoot").textContent=`${s.aciertos||0} de ${s.total_objetos||20} objetos`;$("hits").textContent=s.aciertos??0;$("errors").textContent=s.errores??0;$("accuracy").textContent=s.precision_pct==null?"Pendiente":`${s.precision_pct}%`;$("elapsed").textContent=`Tiempo: ${duration(s.tiempo_transcurrido_ms)}`;$("containers").replaceChildren();["Esferas","Cubos","Pirámides","Prismas hexagonales"].forEach((name,i)=>{let x=c.find(v=>Number(v.id_contenedor)===i+1)||{nombre:name,total_esperado:5,aciertos:0,errores:0,progreso:0};let col=document.createElement("div");col.className="col-12 col-md-6 col-xl-3";let card=document.createElement("article");card.className="container-card";let h=document.createElement("h3");h.textContent=x.nombre||name;let n=document.createElement("strong");n.textContent=`${x.aciertos||0}/${x.total_esperado||5}`;let p=document.createElement("div");p.className="progress";let b=document.createElement("div");b.className="progress-bar";b.style.width=`${x.progreso||0}%`;p.append(b);let m=document.createElement("div");m.className="meta";m.textContent=`Errores: ${x.errores||0} · ${Number(x.progreso||0).toFixed(0)}%`;let t=document.createElement("div");t.className="meta";t.textContent=x.fecha_finalizacion?`Finalizado: ${date(x.fecha_finalizacion)}`:"Finalización: Pendiente";card.append(h,n,p,m,t);col.append(card);$("containers").append(col)})}
-function renderHistory(){let body=$("history");body.replaceChildren();$("count").textContent=`${Math.min(rows.length,10)} registros`;let list=[...rows].sort((a,b)=>new Date(b.fecha_hora_inicio||0)-new Date(a.fecha_hora_inicio||0)||Number(b.id_intento)-Number(a.id_intento)).slice(0,10);if(!list.length){body.innerHTML='<tr><td colspan="8">No hay intentos registrados.</td></tr>';return}list.forEach(x=>{let tr=document.createElement("tr");[`#${x.id_intento}`,date(x.fecha_hora_inicio),`${x.aciertos||0}/${x.total_objetos||20}`,x.errores||0,x.precision_pct==null?"Pendiente":`${x.precision_pct}%`,duration(x.tiempo_transcurrido_ms)].forEach(v=>{let td=document.createElement("td");td.textContent=v;tr.append(td)});let st=document.createElement("td"),badge=document.createElement("span");badge.className=`state ${x.estado}`;badge.textContent=x.estado;st.append(badge);tr.append(st);let action=document.createElement("td"),btn=document.createElement("button");btn.className="btn btn-sm btn-outline-info";btn.textContent="Ver";btn.dataset.id=x.id_intento;action.append(btn);tr.append(action);body.append(tr)})}
-function selector(){let s=$("selector"),v=selected?String(selected):"";s.replaceChildren();let o=document.createElement("option");o.value="";o.textContent="Intento más reciente";s.append(o);rows.slice(0,10).forEach(x=>{let a=document.createElement("option");a.value=x.id_intento;a.textContent=`#${x.id_intento} · ${x.estado}`;s.append(a)});s.value=v}
-async function load(){await services();rows=await latest();selector();renderHistory();let id=selected||(rows[0]?.id_intento);if(id)renderDashboard(await dashboard(id))}
-async function choose(id){selected=id?Number(id):null;let target=selected||(rows[0]?.id_intento);if(target)renderDashboard(await dashboard(target));else notice("No hay intentos disponibles")}
-function connect(){clearTimeout(retry);try{socket=new WebSocket(WS)}catch{reconnect();return}socket.onopen=()=>{$("ws").textContent="Conectado";$("live").textContent="En vivo";delay=1000};socket.onmessage=async e=>{let m;try{m=JSON.parse(e.data)}catch{return}$("activity").textContent="Evento recibido";try{if(m.tipo==="snapshot"&&Array.isArray(m.intentos)){rows=m.intentos;selector();renderHistory();if(!selected&&rows[0])renderDashboard(await dashboard(rows[0].id_intento))}else await load()}catch(err){notice(`Actualización: ${err.message}`)}};socket.onerror=()=>{$("ws").textContent="Error"};socket.onclose=()=>{$("ws").textContent="Reconectando";$("live").textContent="Reconectando";reconnect()}}
-function reconnect(){clearTimeout(retry);retry=setTimeout(connect,delay+Math.random()*500);delay=Math.min(delay*2,30000)}
-$("refresh").addEventListener("click",()=>load().catch(e=>notice(e.message)));
-$("selector").addEventListener("change",e=>choose(e.target.value).catch(x=>notice(x.message)));
-$("history").addEventListener("click",e=>{let b=e.target.closest("button[data-id]");if(b){selected=Number(b.dataset.id);selector();choose(selected).catch(x=>notice(x.message))}});
-await load().catch(e=>notice(`No se pudieron cargar los datos: ${e.message}`));connect();setInterval(()=>{services().catch(()=>{});if(!selected)load().catch(()=>{})},30000);
+import { WS } from "./config.js";
+import { health, ready, latest, dashboard } from "./api.js";
+
+const $ = (id) => document.getElementById(id);
+
+let rows = [];
+let selected = null;
+let socket = null;
+let delay = 1000;
+let retry = null;
+
+const date = (value) =>
+    value ? new Date(value).toLocaleString("es-MX") : "—";
+
+const duration = (value) => {
+    if (value == null) return "Pendiente";
+
+    const totalSeconds = Math.floor(value / 1000);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+
+    if (hours) return `${hours} h ${minutes} min ${seconds} s`;
+    if (minutes) return `${minutes} min ${seconds} s`;
+    return `${seconds} s`;
+};
+
+function notice(message) {
+    $("notice").textContent = message;
+    $("notice").hidden = false;
+    setTimeout(() => {
+        $("notice").hidden = true;
+    }, 4500);
+}
+
+async function services() {
+    try {
+        await health();
+        $("api").textContent = "Disponible";
+    } catch {
+        $("api").textContent = "Sin conexión";
+    }
+
+    try {
+        const result = await ready();
+        $("db").textContent = result.database?.connected
+            ? `Conectada · MySQL ${result.database.mysql_version || ""}`
+            : "No disponible";
+    } catch {
+        $("db").textContent = "Sin conexión";
+    }
+}
+
+function renderDashboard(data) {
+    const summary = data?.resumen;
+    const containers = data?.contenedores || [];
+
+    if (!summary) return;
+
+    $("attempt").textContent = `Intento #${summary.id_intento}${selected ? " · Histórico" : ""}`;
+    $("progress").textContent = `${Number(summary.progreso || 0).toFixed(1)}%`;
+    $("progressbar").style.width = `${Math.min(100, Number(summary.progreso || 0))}%`;
+    $("progressfoot").textContent = `${summary.aciertos || 0} de ${summary.total_objetos || 20} objetos`;
+    $("hits").textContent = summary.aciertos ?? 0;
+    $("errors").textContent = summary.errores ?? 0;
+    $("accuracy").textContent = summary.precision_pct == null
+        ? "Pendiente"
+        : `${summary.precision_pct}%`;
+    $("elapsed").textContent = `Tiempo: ${duration(summary.tiempo_transcurrido_ms)}`;
+
+    $("containers").replaceChildren();
+
+    ["Esferas", "Cubos", "Pirámides", "Prismas hexagonales"].forEach((name, index) => {
+        const container = containers.find(
+            (item) => Number(item.id_contenedor) === index + 1
+        ) || {
+            nombre: name,
+            total_esperado: 5,
+            aciertos: 0,
+            errores: 0,
+            progreso: 0
+        };
+
+        const column = document.createElement("div");
+        column.className = "col-12 col-md-6 col-xl-3";
+
+        const card = document.createElement("article");
+        card.className = "container-card";
+
+        const heading = document.createElement("h3");
+        heading.textContent = container.nombre || name;
+
+        const count = document.createElement("strong");
+        count.textContent = `${container.aciertos || 0}/${container.total_esperado || 5}`;
+
+        const progress = document.createElement("div");
+        progress.className = "progress";
+
+        const progressBar = document.createElement("div");
+        progressBar.className = "progress-bar";
+        progressBar.style.width = `${container.progreso || 0}%`;
+        progress.append(progressBar);
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        meta.textContent = `Errores: ${container.errores || 0} · ${Number(container.progreso || 0).toFixed(0)}%`;
+
+        const finish = document.createElement("div");
+        finish.className = "meta";
+        finish.textContent = container.fecha_finalizacion
+            ? `Finalizado: ${date(container.fecha_finalizacion)}`
+            : "Finalización: Pendiente";
+
+        card.append(heading, count, progress, meta, finish);
+        column.append(card);
+        $("containers").append(column);
+    });
+}
+
+function renderHistory() {
+    const body = $("history");
+    body.replaceChildren();
+    $("count").textContent = `${Math.min(rows.length, 10)} registros`;
+
+    const history = [...rows]
+        .sort((a, b) =>
+            new Date(b.fecha_hora_inicio || 0) - new Date(a.fecha_hora_inicio || 0) ||
+            Number(b.id_intento) - Number(a.id_intento)
+        )
+        .slice(0, 10);
+
+    if (!history.length) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 8;
+        cell.textContent = "No hay intentos registrados.";
+        row.append(cell);
+        body.append(row);
+        return;
+    }
+
+    history.forEach((item) => {
+        const row = document.createElement("tr");
+        const values = [
+            `#${item.id_intento}`,
+            date(item.fecha_hora_inicio),
+            `${item.aciertos || 0}/${item.total_objetos || 20}`,
+            item.errores || 0,
+            item.precision_pct == null ? "Pendiente" : `${item.precision_pct}%`,
+            duration(item.tiempo_transcurrido_ms)
+        ];
+
+        values.forEach((value) => {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            row.append(cell);
+        });
+
+        const stateCell = document.createElement("td");
+        const badge = document.createElement("span");
+        badge.className = `state ${item.estado}`;
+        badge.textContent = item.estado;
+        stateCell.append(badge);
+        row.append(stateCell);
+
+        const actionCell = document.createElement("td");
+        const button = document.createElement("button");
+        button.className = "btn btn-sm btn-outline-info";
+        button.textContent = "Ver";
+        button.dataset.id = item.id_intento;
+        actionCell.append(button);
+        row.append(actionCell);
+
+        body.append(row);
+    });
+}
+
+// El selector identifica el intento más reciente e incluye su ID.
+// Si se elige un intento histórico, conserva esa selección.
+function selector() {
+    const select = $("selector");
+    const currentValue = selected ? String(selected) : "";
+
+    select.replaceChildren();
+
+    const latestOption = document.createElement("option");
+    latestOption.value = "";
+
+    const latestId = rows[0]?.id_intento;
+    latestOption.textContent = latestId
+        ? `Intento más reciente · #${latestId}`
+        : "Intento más reciente";
+
+    select.append(latestOption);
+
+    rows.slice(0, 10).forEach((item) => {
+        const option = document.createElement("option");
+        option.value = item.id_intento;
+        option.textContent = `#${item.id_intento} · ${item.estado}`;
+        select.append(option);
+    });
+
+    select.value = currentValue;
+}
+
+async function load() {
+    await services();
+    rows = await latest();
+
+    selector();
+    renderHistory();
+
+    const id = selected || rows[0]?.id_intento;
+    if (id) {
+        renderDashboard(await dashboard(id));
+    }
+}
+
+async function choose(id) {
+    selected = id ? Number(id) : null;
+    const target = selected || rows[0]?.id_intento;
+
+    if (target) {
+        renderDashboard(await dashboard(target));
+    } else {
+        notice("No hay intentos disponibles");
+    }
+}
+
+function reconnect() {
+    clearTimeout(retry);
+    retry = setTimeout(connect, delay + Math.random() * 500);
+    delay = Math.min(delay * 2, 30000);
+}
+
+function connect() {
+    clearTimeout(retry);
+
+    try {
+        socket = new WebSocket(WS);
+    } catch {
+        reconnect();
+        return;
+    }
+
+    socket.onopen = () => {
+        $("ws").textContent = "Conectado";
+        $("live").textContent = "En vivo";
+        delay = 1000;
+    };
+
+    socket.onmessage = async (event) => {
+        let message;
+
+        try {
+            message = JSON.parse(event.data);
+        } catch {
+            return;
+        }
+
+        $("activity").textContent = "Evento recibido";
+
+        try {
+            if (message.tipo === "snapshot" && Array.isArray(message.intentos)) {
+                rows = message.intentos;
+                selector();
+                renderHistory();
+
+                if (!selected && rows[0]) {
+                    renderDashboard(await dashboard(rows[0].id_intento));
+                }
+            } else {
+                await load();
+            }
+        } catch (error) {
+            notice(`Actualización: ${error.message}`);
+        }
+    };
+
+    socket.onerror = () => {
+        $("ws").textContent = "Error";
+    };
+
+    socket.onclose = () => {
+        $("ws").textContent = "Reconectando";
+        $("live").textContent = "Reconectando";
+        reconnect();
+    };
+}
+
+$("refresh").addEventListener("click", () => {
+    load().catch((error) => notice(error.message));
+});
+
+$("selector").addEventListener("change", (event) => {
+    choose(event.target.value).catch((error) => notice(error.message));
+});
+
+$("history").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-id]");
+
+    if (button) {
+        selected = Number(button.dataset.id);
+        selector();
+        choose(selected).catch((error) => notice(error.message));
+    }
+});
+
+await load().catch((error) => {
+    notice(`No se pudieron cargar los datos: ${error.message}`);
+});
+
+connect();
+
+setInterval(() => {
+    services().catch(() => {});
+
+    if (!selected) {
+        load().catch(() => {});
+    }
+}, 30000);
