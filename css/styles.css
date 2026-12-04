@@ -263,7 +263,7 @@ header > div > .muted { margin: 8px 0 0; color: var(--text-secondary); }
   letter-spacing: .3px;
 }
 .state.FINALIZADO { color: #4E9B81; background: rgba(120,201,174,.20); }
-.state.SIN_FINALIZAR { color: #A77C43; background: rgba(233,196,154,.28); }
+.state.EN_CURSO { color: #A77C43; background: rgba(233,196,154,.28); }
 .state.CANCELADO { color: #B96F82; background: rgba(217,141,157,.20); }
 
 .form-select {
